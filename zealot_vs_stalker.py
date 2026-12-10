@@ -16,6 +16,8 @@ from sc2.ids.unit_typeid import UnitTypeId
 from sc2.main import run_game
 from sc2.player import Bot
 
+from utils.log_setup import new_log_path, setup_logging
+
 N_FIGHTS = 50
 SPAWN_DISTANCE = 8  # distance between the two units at spawn (Stalker range is 6)
 FIGHT_TIMEOUT = 22.4 * 60  # game loops (22.4 per game second): 60 s max per fight
@@ -91,6 +93,7 @@ class StalkerBot(BotAI):
 
 
 if __name__ == "__main__":
+    setup_logging(new_log_path("zealot_vs_stalker"))
     run_game(
         maps.get("PylonAIE_v4"),
         [
