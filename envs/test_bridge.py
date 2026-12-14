@@ -14,8 +14,8 @@ from loguru import logger
 from sc2.bot_ai import BotAI
 from stable_baselines3.common.env_checker import check_env
 
-from envs.sc2_env import GymBot, SC2Env
-from utils.log_setup import new_log_path, setup_logging
+from sc2_env import GymBot, SC2Env 
+from ..utils.log_setup import new_log_path, setup_logging
 
 GAME_STEP = 8
 EPISODE_LENGTH = 50  # steps

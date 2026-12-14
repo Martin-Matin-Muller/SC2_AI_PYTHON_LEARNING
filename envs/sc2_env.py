@@ -32,11 +32,16 @@ from loguru import logger
 from sc2 import maps
 from sc2.bot_ai import BotAI
 from sc2.data import Race, Result
+from sc2.ids.unit_typeid import UnitTypeId
 from sc2.main import run_game
 from sc2.player import Bot
 
-from utils.log_setup import setup_logging
+from utils.log_setup import new_log_path, setup_logging
+from .zealot_vs_stalker import ZealotBot, StalkerBot
 
+N_FIGHTS = 50
+SPAWN_DISTANCE = 8  # distance between the two units at spawn (Stalker range is 6)
+FIGHT_TIMEOUT = 22.4 * 60  # game loops (22.4 per game second): 60 s max per fight
 
 class GymBot(BotAI):
     """The agent's bot, running in the game process. Subclass it for each scenario."""
@@ -52,7 +57,7 @@ class GymBot(BotAI):
 
     def get_observation(self) -> np.ndarray:
         """The observation of the current state (must match the env's observation_space)."""
-        raise NotImplementedError
+        return np.array([0.0])
 
     def get_reward(self) -> float:
         """Reward earned since the previous decision. Called before get_done()."""
