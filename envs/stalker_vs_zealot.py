@@ -1,14 +1,14 @@
 """Stalker vs Zealot scenario: the agent controls 1 Stalker against 1 attack-moving Zealot.
 
 This is a GymBot subclass: the bridge (envs/sc2_env.py) stays generic, and everything
-specific to this fight lives here. Done: reset, observation, reward, done.
-To do: get_action_mask() and apply_action().
+specific to this fight lives here: reset, observation, reward, done, action mask, actions.
 """
 
 import math
 
 import gymnasium as gym
 import numpy as np
+from loguru import logger
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.position import Point2
 from sc2.unit import Unit
@@ -34,6 +34,31 @@ WIN_BONUS = 1.0  # +1 for killing the Zealot, -1 for losing the Stalker
 TIME_PENALTY = 0.001  # per decision: ~0.17 over a full 60 s fight at GAME_STEP = 8
 
 OBS_SIZE = 12
+
+# ---- Actions ----
+# Moves are relative to the Zealot: 0 deg = toward it, 180 deg = away from it, positive
+# angles turn counter-clockwise. The same action means the same thing whatever the map
+# orientation, so the agent learns kiting once instead of once per compass direction.
+#
+#   id | action
+#   ---+---------------------------------------------
+#    0 | attack the Zealot     (allowed: weapon ready AND Zealot in range)
+#    1 | move toward    (0)    (allowed for every move: the path stays walkable
+#    2 | move  +45             (    and inside the playable area)
+#    3 | move  +90 (side)
+#    4 | move +135
+#    5 | move away    (180)
+#    6 | move -135
+#    7 | move  -90 (side)
+#    8 | move  -45
+ATTACK = 0
+MOVE_ANGLES_DEG = (0, 45, 90, 135, 180, -135, -90, -45)  # actions 1..8
+N_ACTIONS = 1 + len(MOVE_ANGLES_DEG)
+# A Stalker covers ~1.5 distance in 8 frames (movement_speed 2.95 per game second / 16 frames
+# per second * 8). Slightly more, so it never stops before the next decision.
+# Check against your step 2.2 measurement.
+MOVE_DISTANCE = 2.0
+PATH_CHECK_POINTS = 4  # points checked along each move for walls / cliffs
 
 
 class StalkerVsZealotBot(GymBot):
@@ -172,14 +197,68 @@ class StalkerVsZealotBot(GymBot):
         timed_out = self.state.game_loop - self._episode_start_loop > FIGHT_TIMEOUT
         return terminated, timed_out and not terminated
 
-    # ---- Your part (step 2.5) ----
+    # ---- Actions (step 2.5) ----
+
+    def _move_target(self, stalker: Unit, zealot: Unit, action: int) -> Point2:
+        """Where move action `action` (1-8) sends the Stalker: MOVE_DISTANCE away, at
+        MOVE_ANGLES_DEG[action - 1] from the direction of the Zealot."""
+        offset = zealot.position - stalker.position
+        distance = offset.length
+        # Units on top of each other: no direction to the Zealot, pick an arbitrary one.
+        toward = offset / distance if distance > 1e-6 else Point2((1.0, 0.0))
+        angle = math.radians(MOVE_ANGLES_DEG[action - 1])
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        # Rotate the "toward the Zealot" unit vector by the action's angle.
+        direction = Point2((toward.x * cos_a - toward.y * sin_a, toward.x * sin_a + toward.y * cos_a))
+        return stalker.position + direction * MOVE_DISTANCE
+
+    def _is_walkable_path(self, start: Point2, end: Point2) -> bool:
+        """True if every point checked along start -> end is inside the playable area and
+        walkable. Checking intermediate points catches a cliff between two walkable points."""
+        area = self.game_info.playable_area
+        for i in range(1, PATH_CHECK_POINTS + 1):
+            point = start + (end - start) * (i / PATH_CHECK_POINTS)
+            inside = area.x <= point.x < area.x + area.width and area.y <= point.y < area.y + area.height
+            if not inside or not self.in_pathing_grid(point):
+                return False
+        return True
 
     def get_action_mask(self) -> np.ndarray:
-        raise NotImplementedError
+        """True = allowed. See the action table at the top of the file."""
+        stalker, zealot = self._stalker(), self._zealot()
+        if stalker is None or zealot is None:
+            # Terminal observation: the mask is sent but never used. It just has to be valid.
+            return np.ones(N_ACTIONS, dtype=bool)
+
+        mask = np.zeros(N_ACTIONS, dtype=bool)
+        # Attack only means "shoot now": weapon ready and Zealot in range. target_in_range
+        # includes both units' radii (center-to-center distance would be wrong by ~1.1).
+        # Walking to the Zealot is the "toward" move, so out of range attack isn't needed.
+        mask[ATTACK] = stalker.weapon_cooldown == 0 and stalker.target_in_range(zealot)
+        for action in range(1, N_ACTIONS):
+            target = self._move_target(stalker, zealot, action)
+            mask[action] = self._is_walkable_path(stalker.position, target)
+
+        if not mask.any():
+            # Cornered with the weapon on cooldown. MaskablePPO crashes on an all-False mask,
+            # so allow attack: in range the Stalker holds and fires as soon as it's ready,
+            # out of range it walks toward the Zealot.
+            mask[ATTACK] = True
+        return mask
 
     async def apply_action(self, action: int) -> None:
-        raise NotImplementedError
-
+        stalker, zealot = self._stalker(), self._zealot()
+        if stalker is None or zealot is None:
+            # Shouldn't happen (SB3 resets after a terminal step). Raising here would freeze
+            # the env until its timeout, so log it and do nothing.
+            logger.warning(f"apply_action({action}) called with a dead unit: ignored")
+            return
+        if action == ATTACK:
+            stalker.attack(zealot)  # queues the command: no self.do(), no await
+        elif 1 <= action < N_ACTIONS:
+            stalker.move(self._move_target(stalker, zealot, action))
+        else:
+            logger.error(f"Invalid action {action}: ignored")
 
 def make_env(log_path=None) -> SC2Env:
     return SC2Env(
@@ -187,7 +266,7 @@ def make_env(log_path=None) -> SC2Env:
         ZealotBot,
         MAP_NAME,
         observation_space=gym.spaces.Box(-1.0, 1.0, shape=(OBS_SIZE,), dtype=np.float32),
-        action_space=gym.spaces.Discrete(9),
+        action_space=gym.spaces.Discrete(N_ACTIONS),
         game_step=GAME_STEP,
         log_path=log_path,
     )

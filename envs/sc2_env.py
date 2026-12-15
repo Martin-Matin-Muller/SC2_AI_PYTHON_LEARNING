@@ -37,7 +37,6 @@ from sc2.main import run_game
 from sc2.player import Bot
 
 from utils.log_setup import new_log_path, setup_logging
-from .zealot_vs_stalker import ZealotBot, StalkerBot
 
 N_FIGHTS = 50
 SPAWN_DISTANCE = 8  # distance between the two units at spawn (Stalker range is 6)
@@ -57,7 +56,7 @@ class GymBot(BotAI):
 
     def get_observation(self) -> np.ndarray:
         """The observation of the current state (must match the env's observation_space)."""
-        return np.array([0.0])
+        raise NotImplementedError
 
     def get_reward(self) -> float:
         """Reward earned since the previous decision. Called before get_done()."""
