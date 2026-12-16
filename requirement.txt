@@ -1,0 +1,4 @@
+burnysc2
+gymnasium
+sb3-contrib
+tensorboard
