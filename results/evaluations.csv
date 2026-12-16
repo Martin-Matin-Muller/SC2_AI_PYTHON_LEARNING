@@ -1,0 +1,4 @@
+date,policy,model,git_commit,episodes,wins,losses,timeouts,win_rate,win_rate_ci_low,win_rate_ci_high,mean_return,std_return,mean_length,mean_hp_left_on_win,steps_per_s,masked_played,empty_masks,attacks_still_ready,frame_deltas,run_dir
+2026-12-16T10:00:52,attack,,69689c6+dirty,100,0,100,0,0.0,0.0,0.037,-1.4302,0.0357,30.2,,32.7,0,0,0/268,"{""8"": 3024}",results/runs/2026-12-16_10-00-52_attack
+2026-12-16T10:02:18,random,,69689c6+dirty,100,0,100,0,0.0,0.0,0.037,-1.6773,0.0963,39.8,,47.4,0,0,0/282,"{""8"": 3979}",results/runs/2026-12-16_10-02-18_random
+2026-12-16T10:04:34,kite,,69689c6+dirty,100,100,0,0,1.0,0.963,1.0,1.8739,0.1214,62.5,0.9364,46.4,0,0,0/1299,"{""8"": 6249}",results/runs/2026-12-16_10-04-34_kite

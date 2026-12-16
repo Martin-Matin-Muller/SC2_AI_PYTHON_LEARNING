@@ -151,7 +151,8 @@ def _game_process(
 ) -> None:
     """Entry point of the game process."""
     if log_path is not None:
-        setup_logging(log_path)
+        # Own file: two processes appending to one file on /mnt/c (WSL) interleave mid-line.
+        setup_logging(log_path.with_name(f"{log_path.stem}_game{log_path.suffix}"))
     bot = bot_class()
     bot.connect(to_game, from_game, game_step, command_timeout)
     opponent = opponent_class()
@@ -162,6 +163,11 @@ def _game_process(
             realtime=False,
         )
     except Exception as e:
+        if bot._phase == "closed":
+            # Our bot left on "close": the opponent's connection is cut mid-request and
+            # python-sc2 raises. Expected at shutdown, not a crash.
+            logger.info(f"Game closed ({e!r})")
+            return
         logger.exception("Game process crashed")
         from_game.put(("crash", repr(e)))
 
