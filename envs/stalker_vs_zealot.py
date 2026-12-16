@@ -197,6 +197,11 @@ class StalkerVsZealotBot(GymBot):
         timed_out = self.state.game_loop - self._episode_start_loop > FIGHT_TIMEOUT
         return terminated, timed_out and not terminated
 
+    def get_info(self) -> dict:
+        # SB3 reads "is_success" on the last step of each episode and logs the win rate
+        # (rollout/success_rate in training, eval/success_rate in evaluation).
+        return {"is_success": self._stalker() is not None and self._zealot() is None}
+
     # ---- Actions (step 2.5) ----
 
     def _move_target(self, stalker: Unit, zealot: Unit, action: int) -> Point2:

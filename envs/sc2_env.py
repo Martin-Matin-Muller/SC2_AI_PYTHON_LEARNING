@@ -21,7 +21,9 @@ no RL decision: observation, reward, termination, mask and action meaning
 
 import asyncio
 import multiprocessing as mp
+import os
 import queue
+import signal
 import time
 from pathlib import Path
 from typing import Any
@@ -80,11 +82,10 @@ class GymBot(BotAI):
 
     # ---- Bridge internals ----------------------------------------------------------------
 
-    def connect(self, to_game: mp.Queue, from_game: mp.Queue, game_step: int, command_timeout: float) -> None:
+    def connect(self, to_game: mp.Queue, from_game: mp.Queue, game_step: int) -> None:
         self._to_game = to_game
         self._from_game = from_game
         self._game_step = game_step
-        self._command_timeout = command_timeout
         # "wait_command" -> ("resetting" | "acting") -> "wait_command" ... -> "closed"
         self._phase = "wait_command"
 
@@ -131,12 +132,18 @@ class GymBot(BotAI):
     async def _receive_command(self) -> tuple[str, Any]:
         # queue.get() blocks, so run it in a thread: the asyncio loop (and the opponent bot,
         # which shares it) stays alive while we wait for the policy's answer.
+        # Wait as long as needed: the env can legitimately go quiet for minutes (a PPO update,
+        # an evaluation in another game, the eval env between two evaluations). The game is
+        # paused meanwhile. Only give up if the env process itself is gone.
         loop = asyncio.get_running_loop()
-        try:
-            return await loop.run_in_executor(None, self._to_game.get, True, self._command_timeout)
-        except queue.Empty:
-            logger.error(f"No command from the env for {self._command_timeout}s: leaving the game")
-            return ("close", None)
+        while True:
+            try:
+                return await loop.run_in_executor(None, self._to_game.get, True, 1.0)
+            except queue.Empty:
+                parent = mp.parent_process()
+                if parent is not None and not parent.is_alive():
+                    logger.error("The env process is gone: leaving the game")
+                    return ("close", None)
 
 
 def _game_process(
@@ -146,7 +153,6 @@ def _game_process(
     to_game: mp.Queue,
     from_game: mp.Queue,
     game_step: int,
-    command_timeout: float,
     log_path: Path | None,
 ) -> None:
     """Entry point of the game process."""
@@ -154,7 +160,7 @@ def _game_process(
         # Own file: two processes appending to one file on /mnt/c (WSL) interleave mid-line.
         setup_logging(log_path.with_name(f"{log_path.stem}_game{log_path.suffix}"))
     bot = bot_class()
-    bot.connect(to_game, from_game, game_step, command_timeout)
+    bot.connect(to_game, from_game, game_step)
     opponent = opponent_class()
     try:
         run_game(
@@ -162,6 +168,9 @@ def _game_process(
             [Bot(bot_class.race, bot), Bot(getattr(opponent_class, "race", Race.Protoss), opponent)],
             realtime=False,
         )
+    except KeyboardInterrupt:
+        # Ctrl+C in the terminal, or SC2Env stopping us: python-sc2 has closed SC2 on the way out.
+        logger.info("Game process stopped (Ctrl+C)")
     except Exception as e:
         if bot._phase == "closed":
             # Our bot left on "close": the opponent's connection is cut mid-request and
@@ -170,6 +179,13 @@ def _game_process(
             return
         logger.exception("Game process crashed")
         from_game.put(("crash", repr(e)))
+
+
+MAX_GAME_RESTARTS = 5  # per env: more than that means something is really broken
+
+
+class GameLost(RuntimeError):
+    """The game process died, hung or ended: the env can restart it."""
 
 
 class SC2Env(gym.Env):
@@ -204,20 +220,37 @@ class SC2Env(gym.Env):
         self._step_timeout = step_timeout  # one step or one reset, in real seconds
         self._process: mp.Process | None = None
         self._mask: np.ndarray | None = None
+        self._last_obs: np.ndarray | None = None
+        self._last_info: dict = {}
+        self._restarts = 0
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)
-        timeout = self._step_timeout
-        if self._process is None:
-            self._start_game()
-            timeout = self._start_timeout
-        self._to_game.put(("reset", None))
-        obs, _reward, _terminated, _truncated, info = self._receive_observation(timeout)
-        return obs, info
+        while True:
+            timeout = self._step_timeout
+            if self._process is None:
+                self._start_game()
+                timeout = self._start_timeout
+            try:
+                self._to_game.put(("reset", None))
+                obs, _reward, _terminated, _truncated, info = self._receive_observation(timeout)
+                return obs, info
+            except GameLost as e:
+                self._handle_lost_game(e)  # then retry with a fresh game
 
     def step(self, action):
-        self._to_game.put(("step", int(action)))
-        return self._receive_observation(self._step_timeout)
+        if self._process is None:
+            # The game was lost and the caller stepped again instead of calling reset().
+            return self._last_obs, 0.0, False, True, {**self._last_info, "is_success": False, "game_restarted": True}
+        try:
+            self._to_game.put(("step", int(action)))
+            return self._receive_observation(self._step_timeout)
+        except GameLost as e:
+            # A long training run shouldn't die because one SC2 game did. End this episode as
+            # truncated (cut short, not a real outcome); the next reset() starts a new game.
+            self._handle_lost_game(e)
+            self._mask = np.ones_like(self._mask)
+            return self._last_obs, 0.0, False, True, {**self._last_info, "is_success": False, "game_restarted": True}
 
     def action_masks(self) -> np.ndarray:
         """Called by MaskablePPO before each step: the mask of the latest observation."""
@@ -229,11 +262,30 @@ class SC2Env(gym.Env):
             return
         if self._process.is_alive():
             self._to_game.put(("close", None))
-            self._process.join(timeout=30)
+            self._process.join(timeout=10)
+        self._stop_game_process()
+
+    def _handle_lost_game(self, error: Exception) -> None:
+        self._restarts += 1
+        if self._restarts > MAX_GAME_RESTARTS:
+            raise RuntimeError(f"Game lost {self._restarts} times, giving up. Last error: {error}") from error
+        logger.error(f"Game lost ({error}): restarting it ({self._restarts}/{MAX_GAME_RESTARTS})")
+        self._stop_game_process()
+
+    def _stop_game_process(self) -> None:
+        """Stop the game process if it's still running, then release the queues."""
         if self._process.is_alive():
-            logger.warning("Game process did not exit after 'close': terminating it")
+            # Ctrl+C first: python-sc2 then runs its cleanup and closes the SC2 window.
+            # terminate() (SIGTERM) skips that cleanup and can leave SC2 open.
+            os.kill(self._process.pid, signal.SIGINT)
+            self._process.join(timeout=10)
+        if self._process.is_alive():
+            logger.warning("Game process still running after Ctrl+C: terminating it")
             self._process.terminate()
             self._process.join()
+        for q in (self._to_game, self._from_game):
+            q.cancel_join_thread()  # don't block our own exit on messages nobody will read
+            q.close()
         self._process = None
 
     def _start_game(self) -> None:
@@ -250,7 +302,6 @@ class SC2Env(gym.Env):
                 self._to_game,
                 self._from_game,
                 self._game_step,
-                self._step_timeout,
                 self._log_path,
             ),
             name="sc2-game",
@@ -266,12 +317,13 @@ class SC2Env(gym.Env):
             except queue.Empty:
                 # Short waits in a loop so a dead game process is noticed within a second.
                 if not self._process.is_alive():
-                    raise RuntimeError(f"Game process died (exit code {self._process.exitcode})")
+                    raise GameLost(f"game process died (exit code {self._process.exitcode})")
                 if time.monotonic() > deadline:
-                    raise TimeoutError(f"No answer from the game after {timeout}s")
+                    raise GameLost(f"no answer from the game after {timeout}s")
                 continue
             if message[0] == "obs":
                 _, obs, reward, terminated, truncated, info, mask = message
                 self._mask = mask
+                self._last_obs, self._last_info = obs, info
                 return obs, reward, terminated, truncated, info
-            raise RuntimeError(f"Game ended unexpectedly: {message}")
+            raise GameLost(f"game ended unexpectedly: {message}")
