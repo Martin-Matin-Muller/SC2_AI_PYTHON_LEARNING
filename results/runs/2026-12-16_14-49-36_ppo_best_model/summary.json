@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-16T14:49:35",
+  "policy": "ppo:best_model",
+  "model": "models/first_run/best_model.zip",
+  "git_commit": "2cb856f+dirty",
+  "episodes": 100,
+  "wins": 100,
+  "losses": 0,
+  "timeouts": 0,
+  "win_rate": 1.0,
+  "win_rate_ci_low": 0.963,
+  "win_rate_ci_high": 1.0,
+  "mean_return": 1.8578,
+  "std_return": 0.0994,
+  "mean_length": 63.5,
+  "mean_hp_left_on_win": 0.9213,
+  "steps_per_s": 36.7,
+  "masked_played": 0,
+  "empty_masks": 0,
+  "attacks_still_ready": "0/1297",
+  "frame_deltas": "{\"8\": 6348}"
+}

@@ -1,0 +1,41 @@
+# MaskablePPO hyperparameters for the Stalker vs Zealot env.
+# Used by: python train.py --config config/hyperparameters.yml  (the default)
+# To try a variant, copy this file (e.g. config/lr_1e-4.yml), change one value, and train
+# with --config. The file is copied into models/<run>/ so every run keeps its exact settings.
+#
+# YAML gotcha: write floats with a dot. "3e-4" is read as the STRING "3e-4";
+# "3.0e-4" is the number. train.py refuses non-numbers in the ppo section.
+#
+# Numbers from the baselines record: a fight is ~30-60 decisions, ~47 steps/s.
+
+ppo:
+  # Rollout: steps collected before each update. 2048 / ~45 steps per fight = ~45 fights,
+  # enough variety (wins, losses, corners) in one batch. ~45 s of play per update.
+  n_steps: 2048
+  # Minibatch size inside an update: 2048 / 128 = 16 gradient steps per epoch.
+  batch_size: 128
+  # Passes over each rollout. Data is slow to collect (a real game), so reuse it well;
+  # the clipping keeps 10 passes from moving the policy too far.
+  n_epochs: 10
+  learning_rate: 3.0e-4
+  # Discount. The win bonus arrives at the end of a ~60-step fight: with 0.99 it's worth
+  # 0.99^60 = 0.55 at the first step, with 0.995 it's 0.74. The effective horizon
+  # 1/(1-0.995) = 200 steps covers a whole fight, so early decisions "see" the outcome.
+  gamma: 0.995
+  # GAE: how far advantages look ahead before trusting the value network (bias/variance trade-off).
+  gae_lambda: 0.95
+  # PPO's trust region: each update changes action probabilities by at most ~20%.
+  clip_range: 0.2
+  # Entropy bonus. "Always attack" deals damage, so it's a tempting local optimum that a
+  # greedy policy locks into early. A small bonus keeps it trying moves long enough to
+  # discover that kiting pays more.
+  ent_coef: 0.01
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+
+# 12 inputs -> 9 actions: two small separate networks (policy and value) are plenty,
+# and the ladder runs inference on CPU.
+policy_kwargs:
+  net_arch:
+    pi: [64, 64]
+    vf: [64, 64]

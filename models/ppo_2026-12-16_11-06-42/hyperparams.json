@@ -1,0 +1,36 @@
+{
+  "ppo": {
+    "n_steps": 2048,
+    "batch_size": 128,
+    "n_epochs": 10,
+    "learning_rate": 0.0003,
+    "gamma": 0.995,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.01,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5
+  },
+  "policy_kwargs": {
+    "net_arch": {
+      "pi": [
+        64,
+        64
+      ],
+      "vf": [
+        64,
+        64
+      ]
+    }
+  },
+  "args": {
+    "timesteps": 5000,
+    "name": null,
+    "eval_freq": 2000,
+    "eval_episodes": 20,
+    "checkpoint_freq": 25000,
+    "seed": 0
+  },
+  "git_commit": "2cb856f+dirty",
+  "date": "2026-12-16T11:06:42"
+}
