@@ -194,3 +194,7 @@ cython_debug/
 .cursorindexingignore
 # Run logs
 logs/
+
+# Training outputs (large, regenerable). Force-add a model you want to keep: git add -f
+models/
+runs/
