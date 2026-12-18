@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-16T10:04:34",
+  "policy": "kite",
+  "model": "",
+  "git_commit": "69689c6+dirty",
+  "episodes": 100,
+  "wins": 100,
+  "losses": 0,
+  "timeouts": 0,
+  "win_rate": 1.0,
+  "win_rate_ci_low": 0.963,
+  "win_rate_ci_high": 1.0,
+  "mean_return": 1.8739,
+  "std_return": 0.1214,
+  "mean_length": 62.5,
+  "mean_hp_left_on_win": 0.9364,
+  "steps_per_s": 46.4,
+  "masked_played": 0,
+  "empty_masks": 0,
+  "attacks_still_ready": "0/1299",
+  "frame_deltas": "{\"8\": 6249}"
+}

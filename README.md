@@ -55,7 +55,13 @@ If SC2 still can't connect, allow `SC2_x64.exe` through the Windows firewall.
 ```bash
 python zealot_vs_stalker.py   # 1 Stalker vs 1 Zealot arena, 50 fights with attack-move
 python -m envs.test_bridge     # checks the gym <-> game bridge with a dummy scenario
+python -m envs.test_stalker_vs_zealot          # sanity tests of the Stalker vs Zealot env
+python evaluate.py --policy attack random kite # win rate over 100 fights, recorded
+python evaluate.py --model models/<name>.zip   # same, for a trained MaskablePPO model
+python evaluate.py --plot-only                 # redraw results/comparison.png
 ```
+
+Evaluation results go to `results/`: `evaluations.csv` is the permanent record of every evaluation (with the git commit that produced it), `comparison.png` compares the latest result of each policy, and `runs/` holds the per-fight data and charts of each run.
 
 Each run also writes its full log to `logs/<script>_<date>_<time>.log`.
 

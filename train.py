@@ -1,5 +1,3 @@
-<<<<<<< Updated upstream
-=======
 """Train a MaskablePPO agent on the Stalker vs Zealot env.
 
 Run from the project root:
@@ -153,4 +151,3 @@ def main():
 
 if __name__ == "__main__":
     main()
->>>>>>> Stashed changes
